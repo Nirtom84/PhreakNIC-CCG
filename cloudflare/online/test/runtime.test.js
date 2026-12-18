@@ -18,12 +18,12 @@ test('maintenance blocks create and join before body parsing or room calls',asyn
  const keys=[],env={ONLINE_ENABLED:'0',LOBBY:binding({bump:async k=>keys.push(...k)})};for(const path of ['/rooms','/rooms/AB23/join']){const res=await worker.fetch(new Request('https://server'+path,{method:'POST',body:'not json'}),env);assert.equal(res.status,503);assert.deepEqual(await res.json(),{error:'maintenance'});}assert.deepEqual(keys,['refused.maintenance','refused.maintenance']);
 });
 test('WebSocket authentication failures have identical HTTP shape',async()=>{
- for(const patch of [{r:null},{},{r:{...makeRoom().r,started:true}}]){const r=Object.assign(makeRoom(),patch);const res=await r.fetch(new Request('https://server/ws/room/AB23?token='+ 'c'.repeat(32),{headers:{Upgrade:'websocket'}}));assert.equal(res.status,401);assert.deepEqual(await res.json(),{error:'token'});}
+ for(const patch of [{r:null},{},{r:{...makeRoom().r,started:true}}]){const r=Object.assign(makeRoom(),patch);const res=await r.fetch(new Request('https://server/ws/room/AB23',{headers:{Upgrade:'websocket','Sec-WebSocket-Protocol':'phreaknic, t.'+'c'.repeat(32)}}));assert.equal(res.status,401);assert.deepEqual(await res.json(),{error:'token'});}
 });
 test('seat check: a plain GET with the token tells a live seat (426) from a gone one (401)',async()=>{
- const live=await makeRoom().fetch(new Request('https://server/ws/room/AB23?token='+'a'.repeat(32)));
+ const live=await makeRoom().fetch(new Request('https://server/ws/room/AB23',{headers:{'Authorization':'Bearer '+'a'.repeat(32)}}));
  assert.equal(live.status,426);assert.deepEqual(await live.json(),{error:'upgrade'});
- for(const patch of [{r:null},{}]){const gone=await Object.assign(makeRoom(),patch).fetch(new Request('https://server/ws/room/AB23?token='+'c'.repeat(32)));assert.equal(gone.status,401);assert.deepEqual(await gone.json(),{error:'token'});}
+ for(const patch of [{r:null},{}]){const gone=await Object.assign(makeRoom(),patch).fetch(new Request('https://server/ws/room/AB23',{headers:{'Authorization':'Bearer '+'c'.repeat(32)}}));assert.equal(gone.status,401);assert.deepEqual(await gone.json(),{error:'token'});}
 });
 test('kick revokes token, closes socket and preserves seat position',async()=>{
  const r=makeRoom(),host=sock(),guest=sock();r.clients.set(host,{seat:0});r.clients.set(guest,{seat:1});await r.message(host,JSON.stringify({t:'lobby',action:'kick',seat:1}));assert.deepEqual(guest.closed,{code:4001,reason:'kicked'});assert.equal(r.r.seats.length,2);assert.equal(r.r.seats[1].token,'');assert(!r.clients.has(guest));
@@ -37,7 +37,7 @@ test('Start after a deploy is refused with the room version, before claiming a s
  globalThis.WebSocketPair=class {constructor(){this[0]=sock();this[1]=Object.assign(sock(),{accept(){},addEventListener:(type,fn)=>listeners[type]=fn,send:v=>sent.push(JSON.parse(v))});}};
  try{
   const r=makeRoom();r.r.version='0.26';r.ctx={waitUntil:p=>pending.push(p)};r.env={GAME_VERSION:'0.27',LOBBY:binding({allow:async()=>true,refund:async()=>{},claim:async()=>assert.fail('claim')})};r.ensure=()=>assert.fail('boot');
-  assert.equal((await r.fetch(new Request('https://server/ws/room/AB23?token='+'a'.repeat(32),{headers:{Upgrade:'websocket'}}))).status,101);
+  assert.equal((await r.fetch(new Request('https://server/ws/room/AB23',{headers:{Upgrade:'websocket','Sec-WebSocket-Protocol':'phreaknic, t.'+'a'.repeat(32)}}))).status,101);
   // The player is told which version the room is on (online_api.gd's room_version text).
   listeners.message({data:JSON.stringify({t:'lobby',action:'start'})});await Promise.all(pending);
   assert.deepEqual(sent,[{t:'error',reason:'room_version',room:'0.26'}]);assert(!r.r.started);assert(!r.starting);
@@ -96,7 +96,7 @@ test('new seat socket replaces old socket without refreshing activity',async()=>
  const originalResponse=globalThis.Response,originalPair=globalThis.WebSocketPair,originalNow=Date.now,now=Date.now();Date.now=()=>now;
  class UpgradeResponse extends originalResponse {constructor(body,init){if(init?.status===101){super(null,{headers:init.headers});Object.defineProperty(this,'status',{value:101});this.webSocket=init.webSocket;}else super(body,init);}}
  globalThis.Response=UpgradeResponse;globalThis.WebSocketPair=class {constructor(){this[0]=sock();this[1]=Object.assign(sock(),{accept(){},addEventListener(){}});}};
- try{const r=makeRoom(),old=sock();r.clients.set(old,{seat:1});r.save=async active=>assert(!active);const res=await r.fetch(new Request('https://server/ws/room/AB23?token='+'b'.repeat(32),{headers:{Upgrade:'websocket'}}));assert.equal(res.status,101);assert.equal(res.headers.get('Sec-WebSocket-Protocol'),null);assert.deepEqual(old.closed,{code:4000,reason:'replaced'});assert.equal(r.clients.size,1);assert.equal(r.r.lastActivity,123);const offered=await r.fetch(new Request('https://server/ws/room/AB23',{headers:{Upgrade:'websocket','Sec-WebSocket-Protocol':'phreaknic, t.'+'b'.repeat(32)}}));assert.equal(offered.headers.get('Sec-WebSocket-Protocol'),'phreaknic');}finally{globalThis.Response=originalResponse;globalThis.WebSocketPair=originalPair;Date.now=originalNow;}
+ try{const r=makeRoom(),old=sock();r.clients.set(old,{seat:1});r.save=async active=>assert(!active);const res=await r.fetch(new Request('https://server/ws/room/AB23',{headers:{Upgrade:'websocket','Sec-WebSocket-Protocol':'phreaknic, t.'+'b'.repeat(32)}}));assert.equal(res.status,101);assert.equal(res.headers.get('Sec-WebSocket-Protocol'),'phreaknic');assert.deepEqual(old.closed,{code:4000,reason:'replaced'});assert.equal(r.clients.size,1);assert.equal(r.r.lastActivity,123);const offered=await r.fetch(new Request('https://server/ws/room/AB23',{headers:{Upgrade:'websocket','Sec-WebSocket-Protocol':'phreaknic, t.'+'b'.repeat(32)}}));assert.equal(offered.headers.get('Sec-WebSocket-Protocol'),'phreaknic');}finally{globalThis.Response=originalResponse;globalThis.WebSocketPair=originalPair;Date.now=originalNow;}
 });
 test('a player who reconnects after the game ended is sent the result',async()=>{
  const originalResponse=globalThis.Response,originalPair=globalThis.WebSocketPair;let received;
@@ -108,7 +108,7 @@ test('a player who reconnects after the game ended is sent the result',async()=>
    await r.linkMessage(over);assert.deepEqual(sent,[result]);
    // The guest was offline when the game ended: reconnecting tells them, and doesn't boot the game server again.
    received=[];r.ensure=()=>assert.fail('boot');r.linkSend=()=>assert.fail('link');
-   const res=await r.fetch(new Request('https://server/ws/room/AB23?token='+'b'.repeat(32),{headers:{Upgrade:'websocket'}}));
+   const res=await r.fetch(new Request('https://server/ws/room/AB23',{headers:{Upgrade:'websocket','Sec-WebSocket-Protocol':'phreaknic, t.'+'b'.repeat(32)}}));
    assert.equal(res.status,101);assert.deepEqual(received,[result]);
   }
  }finally{globalThis.Response=originalResponse;globalThis.WebSocketPair=originalPair;}
@@ -182,7 +182,7 @@ test('host reconnect cancels pregame grace',async()=>{
  const originalResponse=globalThis.Response,originalPair=globalThis.WebSocketPair,originalNow=Date.now,now=Date.now();Date.now=()=>now;
  globalThis.Response=class extends originalResponse {constructor(body,init){if(init?.status===101){super(null);Object.defineProperty(this,'status',{value:101});}else super(body,init);}};
  globalThis.WebSocketPair=class {constructor(){this[0]=sock();this[1]=Object.assign(sock(),{accept(){},addEventListener(){}});}};
- try{const r=makeRoom();r.r.hostGoneAt=Date.now()-59999;await r.fetch(new Request('https://server/ws/room/AB23?token='+'a'.repeat(32),{headers:{Upgrade:'websocket'}}));assert.equal(r.r.hostGoneAt,undefined);}finally{globalThis.Response=originalResponse;globalThis.WebSocketPair=originalPair;Date.now=originalNow;}
+ try{const r=makeRoom();r.r.hostGoneAt=Date.now()-59999;await r.fetch(new Request('https://server/ws/room/AB23',{headers:{Upgrade:'websocket','Sec-WebSocket-Protocol':'phreaknic, t.'+'a'.repeat(32)}}));assert.equal(r.r.hostGoneAt,undefined);}finally{globalThis.Response=originalResponse;globalThis.WebSocketPair=originalPair;Date.now=originalNow;}
 });
 test('settings broadcast bans and clear bans on pool change',async()=>{
  const r=makeRoom(),host=sock(),messages=[];host.send=v=>messages.push(JSON.parse(v));r.clients.set(host,{seat:0});r.broadcastRoom=Room.prototype.broadcastRoom;
@@ -378,8 +378,11 @@ test('lobby messages have independent burst and minute rates; game size abuse st
  r.r.started=true;r.link={readyState:1};let sent=0;r.linkSend=()=>sent++;r.savedAt=Date.now();await r.message(ws,JSON.stringify({action:'tiny'}));assert.equal(sent,1);
  for(let i=0;i<11;i++)await r.message(ws,JSON.stringify({action:'x'.repeat(4096)}));assert.equal(sent,1);assert.equal(ws.closed.code,1008);
 });
-test('header token has precedence for seat checks and upgrade returns only phreaknic protocol',async()=>{
- const r=makeRoom();r.env={};const headers={'Sec-WebSocket-Protocol':'phreaknic, t.'+'a'.repeat(32)};
+test('URL tokens are refused; header token is used for seat checks and upgrade returns only phreaknic protocol',async()=>{
+ const r=makeRoom();r.env={};
+ assert.equal((await r.fetch(new Request('https://server/ws/room/AB23?token='+'a'.repeat(32)))).status,401);
+ assert.equal((await r.fetch(new Request('https://server/ws/room/AB23?token='+'a'.repeat(32),{headers:{Upgrade:'websocket'}}))).status,401);
+ const headers={'Sec-WebSocket-Protocol':'phreaknic, t.'+'a'.repeat(32)};
  assert.equal((await r.fetch(new Request('https://server/ws/room/AB23?token='+'b'.repeat(32),{headers}))).status,426);
  assert.equal((await r.fetch(new Request('https://server/ws/room/AB23?token='+'a'.repeat(32),{headers:{'Sec-WebSocket-Protocol':'phreaknic, t.bad'}}))).status,401);
  const Original=globalThis.Response,Pair=globalThis.WebSocketPair;globalThis.Response=class extends Original{constructor(b,i){if(i?.status===101){super(null,{headers:i.headers});Object.defineProperty(this,'status',{value:101});}else super(b,i);}};globalThis.WebSocketPair=class{constructor(){this[0]=sock();this[1]=Object.assign(sock(),{accept(){},addEventListener(){}});}};

@@ -180,10 +180,11 @@ export class Room extends DurableObject {
       if(!originAllowed(req.headers.get('Origin'),this.env?.ALLOW_LOCAL_ORIGINS==='1'))fail('origin',403);
       if(this.r&&hostCloseDue(this.r))await this.closeByHost();
       if(this.closing||!this.r||roomExpired(this.r))fail('token',401);
-      // TODO: remove URL token fallback next release. Header credentials always win.
+      // Seat tokens never travel in the URL (proxies and request logs record URLs): the WebSocket subprotocol
+      // `t.<token>` on upgrades, `Authorization: Bearer <token>` on the plain-GET seat check.
       const offered=(req.headers.get('Sec-WebSocket-Protocol')||'').split(',').map(s=>s.trim()),credential=offered.find(s=>s.startsWith('t.'));
       const auth=req.headers.get('Authorization'),upgrade=req.headers.get('Upgrade')?.toLowerCase()==='websocket';
-      const t=!upgrade&&auth?.startsWith('Bearer ')?auth.slice(7):credential?credential.slice(2):new URL(req.url).searchParams.get('token');if(!validToken(t))fail('token',401);
+      const t=!upgrade&&auth?.startsWith('Bearer ')?auth.slice(7):credential?credential.slice(2):null;if(!validToken(t))fail('token',401);
       const seat=socketSeat(this.r,t);if(seat<0)fail('token',401);
       // Seat check: a plain GET with the token answers 426 while the seat exists and 401 once it's gone, so a
       // client whose sockets keep failing (rate limit, a proxy) can tell a revoked seat from a network problem.
